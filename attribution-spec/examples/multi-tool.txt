@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "f": {
+    "src/parser.ts": [
+      {
+        "s": "agent|cursor(claude-3-7-sonnet-20250219)",
+        "l": ["1-20"]
+      },
+      {
+        "s": "agent|copilot(gpt-4o)",
+        "l": ["21-28"]
+      },
+      {
+        "s": "operator",
+        "l": []
+      }
+    ]
+  }
+}

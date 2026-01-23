@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "f": {
+    "src/main.py": [
+      {
+        "s": "agent|cursor(claude-3-7-sonnet-20250219)",
+        "l": [1, "3-7"]
+      },
+      {
+        "s": "operator",
+        "l": []
+      }
+    ]
+  }
+}
