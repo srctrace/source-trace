@@ -53,3 +53,11 @@ For one file's segment list:
 
 - AI source: `agent|<tool>(<model>)`
 - Human source: `operator`
+
+## FAQ
+
+### Can one file have multiple tools in one commit?
+Yes. Add one segment per source and list exact line ownership.
+
+### What if a segment has empty `l`?
+It is residual ownership for unclaimed lines.
