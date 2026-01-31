@@ -40,6 +40,7 @@ def parse_blame(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("file")
+    ap.add_argument("--format", choices=["text", "json", "csv"], default="json")
     args = ap.parse_args()
     print(json.dumps(parse_blame(args.file), indent=2))
 
