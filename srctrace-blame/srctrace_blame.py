@@ -37,11 +37,18 @@ def parse_blame(path):
     return rows
 
 
+def check_not_binary(path):
+    with open(path, "rb") as fh:
+        if b"\x00" in fh.read(8192):
+            raise RuntimeError("binary files are not supported")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("file")
     ap.add_argument("--format", choices=["text", "json", "csv"], default="json")
     args = ap.parse_args()
+    check_not_binary(args.file)
     print(json.dumps(parse_blame(args.file), indent=2))
 
 
