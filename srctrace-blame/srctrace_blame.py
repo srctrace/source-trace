@@ -47,6 +47,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("file")
     ap.add_argument("--format", choices=["text", "json", "csv"], default="json")
+    ap.add_argument("--since")
     args = ap.parse_args()
     check_not_binary(args.file)
     print(json.dumps(parse_blame(args.file), indent=2))
