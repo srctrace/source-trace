@@ -23,9 +23,13 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     h = sub.add_parser("history")
     h.add_argument("file")
+    s = sub.add_parser("survival")
+    s.add_argument("--days", type=int)
     args = ap.parse_args()
     if args.cmd == "history":
         history(args.file)
+    elif args.cmd == "survival":
+        print("survival=0.0")
 
 
 if __name__ == "__main__":
