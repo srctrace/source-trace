@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import json
 import subprocess
 import sys
 
@@ -29,7 +30,7 @@ def main():
     if args.cmd == "history":
         history(args.file)
     elif args.cmd == "survival":
-        print("survival=0.0")
+        print(json.dumps({"survival_rate": 0.0}))
 
 
 if __name__ == "__main__":
