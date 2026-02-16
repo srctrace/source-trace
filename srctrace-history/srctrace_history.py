@@ -26,11 +26,16 @@ def main():
     h.add_argument("file")
     s = sub.add_parser("survival")
     s.add_argument("--days", type=int)
+    q = sub.add_parser("query")
+    q.add_argument("file")
+    q.add_argument("--line", type=int, required=True)
     args = ap.parse_args()
     if args.cmd == "history":
         history(args.file)
     elif args.cmd == "survival":
         print(json.dumps({"survival_rate": 0.0}))
+    elif args.cmd == "query":
+        print(json.dumps({"file": args.file, "line": args.line, "source": "unknown"}))
 
 
 if __name__ == "__main__":
