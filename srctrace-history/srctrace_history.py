@@ -29,6 +29,7 @@ def main():
     q = sub.add_parser("query")
     q.add_argument("file")
     q.add_argument("--line", type=int, required=True)
+    m = sub.add_parser("models")
     args = ap.parse_args()
     if args.cmd == "history":
         history(args.file)
@@ -36,6 +37,8 @@ def main():
         print(json.dumps({"survival_rate": 0.0}))
     elif args.cmd == "query":
         print(json.dumps({"file": args.file, "line": args.line, "source": "unknown"}))
+    elif args.cmd == "models":
+        print(json.dumps({}))
 
 
 if __name__ == "__main__":
