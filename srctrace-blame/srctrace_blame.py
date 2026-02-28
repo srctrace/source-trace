@@ -110,60 +110,69 @@ def parse_blame_porcelain(file_path: str) -> List[dict]:
     lines = out.splitlines()
     entries: List[dict] = []
 
+    commit_meta: Dict[str, Dict[str, object]] = {}
+
     i = 0
-    current = None
     while i < len(lines):
         line = lines[i]
         if not line:
             i += 1
             continue
 
-        if line[0] == "\t":
-            if current is None:
-                i += 1
-                continue
-            item = dict(current)
-            item["code"] = line[1:]
-            entries.append(item)
-            current["orig_line"] += 1
-            current["final_line"] += 1
+        parts = line.split()
+        if len(parts) < 3:
             i += 1
             continue
 
-        parts = line.split()
-        if len(parts) >= 3 and len(parts[0]) >= 7:
-            try:
-                commit = parts[0]
-                orig_line = int(parts[1])
-                final_line = int(parts[2])
-                current = {
-                    "commit": commit,
-                    "orig_line": orig_line,
-                    "final_line": final_line,
-                    "author": "unknown",
-                    "author_time": 0,
-                }
-                i += 1
-                while i < len(lines):
-                    meta = lines[i]
-                    if not meta:
-                        i += 1
-                        continue
-                    if meta.startswith("\t"):
-                        break
-                    if meta.startswith("author "):
-                        current["author"] = meta[len("author "):]
-                    elif meta.startswith("author-time "):
-                        try:
-                            current["author_time"] = int(meta[len("author-time "):])
-                        except ValueError:
-                            current["author_time"] = 0
-                    i += 1
-                continue
-            except ValueError:
-                pass
+        try:
+            commit = parts[0].lstrip("^")
+            orig_line = int(parts[1])
+            final_line = int(parts[2])
+            group_len = int(parts[3]) if len(parts) >= 4 else 1
+        except ValueError:
+            i += 1
+            continue
+
+        cached = commit_meta.get(commit, {})
+        current = {
+            "commit": commit,
+            "orig_line": orig_line,
+            "final_line": final_line,
+            "author": cached.get("author", "unknown"),
+            "author_time": int(cached.get("author_time", 0)),
+        }
 
         i += 1
+        while i < len(lines):
+            meta = lines[i]
+            if not meta:
+                i += 1
+                continue
+            if meta.startswith("	"):
+                break
+            if meta.startswith("author "):
+                current["author"] = meta[len("author "):]
+            elif meta.startswith("author-time "):
+                try:
+                    current["author_time"] = int(meta[len("author-time "):])
+                except ValueError:
+                    current["author_time"] = 0
+            i += 1
+
+        commit_meta[commit] = {
+            "author": current["author"],
+            "author_time": current["author_time"],
+        }
+
+        consumed = 0
+        while i < len(lines) and consumed < group_len and lines[i].startswith("	"):
+            item = dict(current)
+            item["code"] = lines[i][1:]
+            entries.append(item)
+            current["orig_line"] += 1
+            current["final_line"] += 1
+            consumed += 1
+            i += 1
 
     return entries
 
@@ -269,11 +278,16 @@ def main() -> int:
             return 0
 
         enable_color = sys.stdout.isatty() and not args.no_color
+        label_width = max((len(f"[{row['source']}]") for row in rows), default=0)
+        author_width = max((len(row["author"]) for row in rows), default=0)
+
         for row in rows:
             short = row["commit"][:8]
-            label = f"[{row['source']}]"
-            label = colorize(label, row["source"], enable_color)
-            print(f"{label} {short} ({row['author']} {row['date']} {row['final_line']:>4}) {row['code']}")
+            label_plain = f"[{row['source']}]".ljust(label_width)
+            label = colorize(label_plain, row["source"], enable_color)
+            author = row["author"].ljust(author_width)
+            prefix = f"{label} {short} ({author} {row['date']} {row['final_line']:>4})"
+            print(f"{prefix} {row['code']}")
 
         return 0
     except RuntimeError as exc:
