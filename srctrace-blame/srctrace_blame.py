@@ -1,63 +1,285 @@
 #!/usr/bin/env python3
 import argparse
+import csv
+import datetime as dt
 import json
 import os
 import subprocess
 import sys
+from typing import Dict, List, Optional, Tuple
 
 
-def git(args):
+def git(args: List[str]) -> str:
     proc = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or "git failed")
+        raise RuntimeError(proc.stderr.strip() or f"git command failed: {' '.join(args)}")
     return proc.stdout
 
 
-def parse_blame(path):
-    out = git(["blame", "--porcelain", "--", path])
-    rows = []
-    i = 0
+def git_ok(args: List[str]) -> Tuple[bool, str]:
+    proc = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    return proc.returncode == 0, proc.stdout
+
+
+def parse_iso_date(value: str) -> dt.datetime:
+    try:
+        parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=dt.timezone.utc)
+        return parsed
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid ISO date: {value}") from exc
+
+
+def to_rel_repo_path(path: str) -> str:
+    top = git(["rev-parse", "--show-toplevel"]).strip()
+    abs_path = os.path.abspath(path)
+    abs_top = os.path.abspath(top)
+    if abs_path.startswith(abs_top + os.sep):
+        rel = os.path.relpath(abs_path, abs_top)
+        return rel.replace("\\", "/")
+    if os.path.isabs(path):
+        return path.replace("\\", "/")
+    return path.replace("\\", "/")
+
+
+def check_not_binary(path: str) -> None:
+    with open(path, "rb") as fh:
+        sample = fh.read(8192)
+    if b"\x00" in sample:
+        raise RuntimeError(f"binary files are not supported: {path}")
+
+
+def parse_line_selector(item) -> List[int]:
+    if isinstance(item, int):
+        return [item]
+    if isinstance(item, str):
+        if "-" in item:
+            a, b = item.split("-", 1)
+            start = int(a)
+            end = int(b)
+            if end < start:
+                start, end = end, start
+            return list(range(start, end + 1))
+        return [int(item)]
+    return []
+
+
+def parse_note_for_file(note_text: str, rel_file: str) -> Optional[List[dict]]:
+    try:
+        payload = json.loads(note_text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    files = payload.get("f")
+    if not isinstance(files, dict):
+        return None
+    segments = files.get(rel_file)
+    if not isinstance(segments, list):
+        return None
+    return segments
+
+
+def source_for_orig_line(segments: List[dict], orig_line: int) -> str:
+    claimed = set()
+    residual_source = None
+
+    for seg in segments:
+        source = seg.get("s", "unknown")
+        lines = seg.get("l", [])
+        if not isinstance(lines, list):
+            continue
+        if not lines and residual_source is None:
+            residual_source = source
+            continue
+        local = set()
+        for item in lines:
+            local.update(parse_line_selector(item))
+        if orig_line in local:
+            return source
+        claimed.update(local)
+
+    if residual_source is not None and orig_line not in claimed:
+        return residual_source
+    return "unknown"
+
+
+def parse_blame_porcelain(file_path: str) -> List[dict]:
+    out = git(["blame", "--porcelain", "--", file_path])
     lines = out.splitlines()
-    cur = None
+    entries: List[dict] = []
+
+    i = 0
+    current = None
     while i < len(lines):
         line = lines[i]
-        if line.startswith("\t") and cur is not None:
-            rows.append({"commit": cur["commit"], "orig_line": cur["orig"], "final_line": cur["final"], "code": line[1:]})
-            cur["orig"] += 1
-            cur["final"] += 1
+        if not line:
             i += 1
             continue
+
+        if line[0] == "\t":
+            if current is None:
+                i += 1
+                continue
+            item = dict(current)
+            item["code"] = line[1:]
+            entries.append(item)
+            current["orig_line"] += 1
+            current["final_line"] += 1
+            i += 1
+            continue
+
         parts = line.split()
-        if len(parts) >= 3:
+        if len(parts) >= 3 and len(parts[0]) >= 7:
             try:
-                cur = {"commit": parts[0], "orig": int(parts[1]), "final": int(parts[2])}
+                commit = parts[0]
+                orig_line = int(parts[1])
+                final_line = int(parts[2])
+                current = {
+                    "commit": commit,
+                    "orig_line": orig_line,
+                    "final_line": final_line,
+                    "author": "unknown",
+                    "author_time": 0,
+                }
+                i += 1
+                while i < len(lines):
+                    meta = lines[i]
+                    if not meta:
+                        i += 1
+                        continue
+                    if meta.startswith("\t"):
+                        break
+                    if meta.startswith("author "):
+                        current["author"] = meta[len("author "):]
+                    elif meta.startswith("author-time "):
+                        try:
+                            current["author_time"] = int(meta[len("author-time "):])
+                        except ValueError:
+                            current["author_time"] = 0
+                    i += 1
+                continue
             except ValueError:
-                cur = None
+                pass
+
         i += 1
-    return rows
+
+    return entries
 
 
-def check_not_binary(path):
-    with open(path, "rb") as fh:
-        if b"\x00" in fh.read(8192):
-            raise RuntimeError("binary files are not supported")
+def parse_agent_source(source: str) -> Tuple[str, str]:
+    if source.startswith("agent|") and "(" in source and source.endswith(")"):
+        tool = source.split("|", 1)[1].split("(", 1)[0]
+        model = source.rsplit("(", 1)[1][:-1]
+        return tool, model
+    if source == "operator":
+        return "operator", ""
+    return source, ""
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("file")
-    ap.add_argument("--format", choices=["text", "json", "csv"], default="json")
-    ap.add_argument("--since")
-    args = ap.parse_args()
-    check_not_binary(args.file)
-    print(json.dumps(parse_blame(args.file), indent=2))
+def colorize(text: str, source: str, enabled: bool) -> str:
+    if not enabled:
+        return text
+    tool, _ = parse_agent_source(source)
+    colors = {
+        "cursor": "34",
+        "copilot": "32",
+        "codex": "36",
+        "claude": "35",
+        "operator": "90",
+        "unknown": "31",
+    }
+    code = colors.get(tool, "37")
+    return f"\033[{code}m{text}\033[0m"
+
+
+def format_date_from_unix(ts: int) -> str:
+    try:
+        return dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).date().isoformat()
+    except (ValueError, OSError, OverflowError):
+        return "1970-01-01"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Show SourceTrace AI blame information")
+    parser.add_argument("file", help="Path to file")
+    parser.add_argument("--format", choices=["text", "json", "csv"], default="text")
+    parser.add_argument("--since", type=parse_iso_date, help="Filter by author date (ISO)")
+    parser.add_argument("--no-color", action="store_true", help="Disable ANSI color")
+    parser.add_argument("--ref", default="srctrace/attribution", help="Git notes ref")
+    args = parser.parse_args()
+
+    try:
+        check_not_binary(args.file)
+        rel_file = to_rel_repo_path(args.file)
+        blame = parse_blame_porcelain(args.file)
+
+        note_cache: Dict[str, Optional[List[dict]]] = {}
+        rows = []
+        for line in blame:
+            commit = line["commit"]
+            if commit not in note_cache:
+                ok, note_out = git_ok(["notes", f"--ref={args.ref}", "show", commit])
+                note_cache[commit] = parse_note_for_file(note_out, rel_file) if ok else None
+
+            segments = note_cache[commit]
+            source = source_for_orig_line(segments, line["orig_line"]) if segments else "unknown"
+
+            author_dt = dt.datetime.fromtimestamp(line["author_time"], tz=dt.timezone.utc)
+            if args.since and author_dt < args.since:
+                continue
+
+            tool, model = parse_agent_source(source)
+            rows.append(
+                {
+                    "final_line": line["final_line"],
+                    "orig_line": line["orig_line"],
+                    "commit": commit,
+                    "author": line["author"],
+                    "date": format_date_from_unix(line["author_time"]),
+                    "source": source,
+                    "tool": tool,
+                    "model": model,
+                    "code": line["code"],
+                }
+            )
+
+        if args.format == "json":
+            print(json.dumps(rows, indent=2))
+            return 0
+
+        if args.format == "csv":
+            writer = csv.DictWriter(
+                sys.stdout,
+                fieldnames=[
+                    "final_line",
+                    "orig_line",
+                    "commit",
+                    "author",
+                    "date",
+                    "source",
+                    "tool",
+                    "model",
+                    "code",
+                ],
+            )
+            writer.writeheader()
+            writer.writerows(rows)
+            return 0
+
+        enable_color = sys.stdout.isatty() and not args.no_color
+        for row in rows:
+            short = row["commit"][:8]
+            label = f"[{row['source']}]"
+            label = colorize(label, row["source"], enable_color)
+            print(f"{label} {short} ({row['author']} {row['date']} {row['final_line']:>4}) {row['code']}")
+
+        return 0
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        raise SystemExit(1)
-
-# color output added later in the series
+    sys.exit(main())
