@@ -9,16 +9,27 @@ import sys
 from typing import Dict, List, Optional, Tuple
 
 
-def git(args: List[str]) -> str:
-    proc = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def git(args: List[str], cwd: Optional[str] = None) -> str:
+    proc = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or f"git command failed: {' '.join(args)}")
     return proc.stdout
 
 
-def git_ok(args: List[str]) -> Tuple[bool, str]:
-    proc = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def git_ok(args: List[str], cwd: Optional[str] = None) -> Tuple[bool, str]:
+    proc = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd)
     return proc.returncode == 0, proc.stdout
+
+
+def find_repo_root(file_path: str) -> str:
+    file_dir = os.path.dirname(os.path.abspath(file_path))
+    proc = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=file_dir
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"not inside a git repository: {file_dir}")
+    return proc.stdout.strip()
 
 
 def parse_iso_date(value: str) -> dt.datetime:
@@ -31,10 +42,9 @@ def parse_iso_date(value: str) -> dt.datetime:
         raise argparse.ArgumentTypeError(f"invalid ISO date: {value}") from exc
 
 
-def to_rel_repo_path(path: str) -> str:
-    top = git(["rev-parse", "--show-toplevel"]).strip()
+def to_rel_repo_path(path: str, repo_root: str) -> str:
     abs_path = os.path.abspath(path)
-    abs_top = os.path.abspath(top)
+    abs_top = os.path.abspath(repo_root)
     if abs_path.startswith(abs_top + os.sep):
         rel = os.path.relpath(abs_path, abs_top)
         return rel.replace("\\", "/")
@@ -105,8 +115,8 @@ def source_for_orig_line(segments: List[dict], orig_line: int) -> str:
     return "unknown"
 
 
-def parse_blame_porcelain(file_path: str) -> List[dict]:
-    out = git(["blame", "--porcelain", "--", file_path])
+def parse_blame_porcelain(file_path: str, cwd: Optional[str] = None) -> List[dict]:
+    out = git(["blame", "--porcelain", "--", file_path], cwd=cwd)
     lines = out.splitlines()
     entries: List[dict] = []
 
@@ -221,15 +231,16 @@ def main() -> int:
 
     try:
         check_not_binary(args.file)
-        rel_file = to_rel_repo_path(args.file)
-        blame = parse_blame_porcelain(args.file)
+        repo_root = find_repo_root(args.file)
+        rel_file = to_rel_repo_path(args.file, repo_root)
+        blame = parse_blame_porcelain(args.file, repo_root)
 
         note_cache: Dict[str, Optional[List[dict]]] = {}
         rows = []
         for line in blame:
             commit = line["commit"]
             if commit not in note_cache:
-                ok, note_out = git_ok(["notes", f"--ref={args.ref}", "show", commit])
+                ok, note_out = git_ok(["notes", f"--ref={args.ref}", "show", commit], cwd=repo_root)
                 note_cache[commit] = parse_note_for_file(note_out, rel_file) if ok else None
 
             segments = note_cache[commit]
