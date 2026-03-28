@@ -220,6 +220,18 @@ def format_date_from_unix(ts: int) -> str:
         return "1970-01-01"
 
 
+def _read_local_note(local_notes_dir: str, short_commit: str) -> Optional[str]:
+    try:
+        for name in os.listdir(local_notes_dir):
+            if name.startswith(short_commit):
+                path = os.path.join(local_notes_dir, name)
+                with open(path, "r", encoding="utf-8") as fh:
+                    return fh.read().strip() or None
+    except OSError:
+        pass
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Show SourceTrace AI blame information")
     parser.add_argument("file", help="Path to file")
@@ -227,6 +239,7 @@ def main() -> int:
     parser.add_argument("--since", type=parse_iso_date, help="Filter by author date (ISO)")
     parser.add_argument("--no-color", action="store_true", help="Disable ANSI color")
     parser.add_argument("--ref", default="srctrace/attribution", help="Git notes ref")
+    parser.add_argument("--local-notes-dir", help="Directory of local note files (one file per full commit hash)")
     args = parser.parse_args()
 
     try:
@@ -240,8 +253,11 @@ def main() -> int:
         for line in blame:
             commit = line["commit"]
             if commit not in note_cache:
-                ok, note_out = git_ok(["notes", f"--ref={args.ref}", "show", commit], cwd=repo_root)
-                note_cache[commit] = parse_note_for_file(note_out, rel_file) if ok else None
+                note_text = _read_local_note(args.local_notes_dir, commit) if args.local_notes_dir else None
+                if note_text is None:
+                    ok, note_out = git_ok(["notes", f"--ref={args.ref}", "show", commit], cwd=repo_root)
+                    note_text = note_out if ok else None
+                note_cache[commit] = parse_note_for_file(note_text, rel_file) if note_text else None
 
             segments = note_cache[commit]
             source = source_for_orig_line(segments, line["orig_line"]) if segments else "unknown"
