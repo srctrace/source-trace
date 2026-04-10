@@ -45,13 +45,15 @@
 
 For one file's segment list:
 
-1. Explicit segments (`l` non-empty) claim their lines first.
-2. The first segment with `l: []` claims all remaining lines.
-3. Additional residual segments SHOULD be avoided.
+1. Explicit segments (`l` non-empty) claim their lines first, in order.
+2. The first segment with `l: []` is the residual owner — it claims all
+   lines not already claimed by an explicit segment.
+3. Only one residual segment per file is meaningful; additional `l: []`
+   segments SHOULD NOT appear and MUST be ignored by readers.
 
 ## Source string conventions
 
-- AI source: `agent|<tool>(<model>)`
+- AI source: `agent|<tool>(<model>)` — model may be omitted: `agent|<tool>`
 - Human source: `operator`
 
 ## FAQ
@@ -61,3 +63,7 @@ Yes. Add one segment per source and list exact line ownership.
 
 ### What if a segment has empty `l`?
 It is residual ownership for unclaimed lines.
+
+### What if the model is not known at write time?
+Use `agent|<tool>` without the parenthesised model suffix. Readers must
+handle both forms.
