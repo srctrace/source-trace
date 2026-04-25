@@ -2,6 +2,7 @@
 import argparse
 import datetime as dt
 import json
+import os
 import subprocess
 import sys
 from collections import defaultdict
@@ -9,16 +10,27 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 
-def git(args: List[str]) -> str:
-    proc = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def git(args: List[str], cwd: Optional[str] = None) -> str:
+    proc = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or f"git failed: {' '.join(args)}")
     return proc.stdout
 
 
-def git_ok(args: List[str]) -> Tuple[bool, str]:
-    proc = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def git_ok(args: List[str], cwd: Optional[str] = None) -> Tuple[bool, str]:
+    proc = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd)
     return proc.returncode == 0, proc.stdout
+
+
+def find_repo_root(file_path: str) -> str:
+    file_dir = os.path.dirname(os.path.abspath(file_path))
+    proc = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=file_dir
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"not inside a git repository: {file_dir}")
+    return proc.stdout.strip()
 
 
 def parse_iso_date(value: str) -> dt.datetime:
@@ -121,8 +133,8 @@ def resolve_segments_to_lines(commit: str, path: str, segments: List[dict]) -> D
     return explicit
 
 
-def parse_blame_porcelain(file_path: str) -> List[dict]:
-    out = git(["blame", "--porcelain", "--", file_path])
+def parse_blame_porcelain(file_path: str, cwd: Optional[str] = None) -> List[dict]:
+    out = git(["blame", "--porcelain", "--", file_path], cwd=cwd)
     lines = out.splitlines()
     results = []
     i = 0
@@ -159,21 +171,18 @@ def parse_blame_porcelain(file_path: str) -> List[dict]:
     return results
 
 
-def head_survival_index(file_path: str) -> Set[Tuple[str, int]]:
+def head_survival_index(file_path: str, cwd: Optional[str] = None) -> Set[Tuple[str, int]]:
     pairs = set()
-    for row in parse_blame_porcelain(file_path):
+    for row in parse_blame_porcelain(file_path, cwd=cwd):
         pairs.add((row["commit"], row["orig_line"]))
     return pairs
 
 
-def rel_repo_path(path: str) -> str:
-    top = git(["rev-parse", "--show-toplevel"]).strip()
-    proc = subprocess.run(["python3", "-c", "import os,sys;print(os.path.abspath(sys.argv[1]))", path], stdout=subprocess.PIPE, text=True)
-    abs_path = proc.stdout.strip()
-    proc2 = subprocess.run(["python3", "-c", "import os,sys;print(os.path.abspath(sys.argv[1]))", top], stdout=subprocess.PIPE, text=True)
-    abs_top = proc2.stdout.strip()
-    if abs_path.startswith(abs_top + "/"):
-        return abs_path[len(abs_top) + 1 :]
+def rel_repo_path(path: str, repo_root: str) -> str:
+    abs_path = os.path.abspath(path)
+    abs_top = os.path.abspath(repo_root)
+    if abs_path.startswith(abs_top + os.sep):
+        return os.path.relpath(abs_path, abs_top).replace("\\", "/")
     return path
 
 
@@ -186,8 +195,9 @@ class Aggregate:
 
 
 def history_command(args) -> int:
-    rel = rel_repo_path(args.file)
-    survive_index = head_survival_index(args.file)
+    repo_root = find_repo_root(args.file)
+    rel = rel_repo_path(args.file, repo_root)
+    survive_index = head_survival_index(args.file, cwd=repo_root)
     log_out = git(["log", "--follow", "--date=iso", "--format=%H\t%ad", "--", args.file])
 
     lines = []
@@ -235,8 +245,9 @@ def history_command(args) -> int:
 
 
 def query_command(args) -> int:
-    rel = rel_repo_path(args.file)
-    blame = parse_blame_porcelain(args.file)
+    repo_root = find_repo_root(args.file)
+    rel = rel_repo_path(args.file, repo_root)
+    blame = parse_blame_porcelain(args.file, cwd=repo_root)
     target = None
     for row in blame:
         if row["final_line"] == args.line:
