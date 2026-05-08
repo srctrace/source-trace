@@ -188,10 +188,13 @@ def parse_blame_porcelain(file_path: str, cwd: Optional[str] = None) -> List[dic
 
 
 def parse_agent_source(source: str) -> Tuple[str, str]:
-    if source.startswith("agent|") and "(" in source and source.endswith(")"):
-        tool = source.split("|", 1)[1].split("(", 1)[0]
-        model = source.rsplit("(", 1)[1][:-1]
-        return tool, model
+    if source.startswith("agent|"):
+        rest = source[len("agent|"):]
+        if "(" in rest and rest.endswith(")"):
+            tool = rest.split("(", 1)[0]
+            model = rest.rsplit("(", 1)[1][:-1]
+            return tool, model
+        return rest, ""
     if source == "operator":
         return "operator", ""
     return source, ""
