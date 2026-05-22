@@ -17,3 +17,9 @@ python3 srctrace_history.py models
 - `query <file> --line N`
 - `survival [--days N] [--tool T] [--model M]`
 - `models`
+
+## Flags
+
+- `--ref <notes-ref>` (default: `srctrace/attribution`)
+- `--local-notes-dir <path>` — read notes from a local file cache instead
+  of git notes (see srctrace-blame README for details)

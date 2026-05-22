@@ -55,12 +55,29 @@ def list_note_commits(ref: str) -> List[str]:
     return commits
 
 
-def parse_note(commit: str, ref: str) -> Optional[dict]:
-    ok, out = git_ok(["notes", f"--ref={ref}", "show", commit])
-    if not ok:
-        return None
+def _read_local_note(local_notes_dir: str, short_commit: str) -> Optional[str]:
     try:
-        payload = json.loads(out)
+        for name in os.listdir(local_notes_dir):
+            if name.startswith(short_commit):
+                path = os.path.join(local_notes_dir, name)
+                with open(path, "r", encoding="utf-8") as fh:
+                    return fh.read().strip() or None
+    except OSError:
+        pass
+    return None
+
+
+def parse_note(commit: str, ref: str, local_notes_dir: Optional[str] = None) -> Optional[dict]:
+    if local_notes_dir:
+        text = _read_local_note(local_notes_dir, commit[:8])
+    else:
+        text = None
+    if text is None:
+        ok, text = git_ok(["notes", f"--ref={ref}", "show", commit])
+        if not ok:
+            return None
+    try:
+        payload = json.loads(text)
     except json.JSONDecodeError:
         return None
     if not isinstance(payload, dict):
@@ -205,7 +222,7 @@ def history_command(args) -> int:
         if not row.strip():
             continue
         commit, date = row.split("\t", 1)
-        note = parse_note(commit, args.ref)
+        note = parse_note(commit, args.ref, getattr(args, "local_notes_dir", None))
         if not note:
             continue
         files = note.get("f", {})
@@ -259,7 +276,7 @@ def query_command(args) -> int:
         return 1
 
     commit = target["commit"]
-    note = parse_note(commit, args.ref)
+    note = parse_note(commit, args.ref, getattr(args, "local_notes_dir", None))
     source = "unknown"
     if note:
         segs = note.get("f", {}).get(rel)
@@ -335,12 +352,12 @@ def get_head_survival_for_file(cache: Dict[str, Set[Tuple[str, int]]], path: str
     return pairs
 
 
-def accumulate(days: Optional[int], ref: str, tool: Optional[str], model: Optional[str]) -> Dict[str, Aggregate]:
+def accumulate(days: Optional[int], ref: str, tool: Optional[str], model: Optional[str], local_notes_dir: Optional[str] = None) -> Dict[str, Aggregate]:
     aggregates: Dict[str, Aggregate] = defaultdict(Aggregate)
     head_cache: Dict[str, Set[Tuple[str, int]]] = {}
 
     for commit, date_str in iter_filtered_commits(ref, days):
-        note = parse_note(commit, ref)
+        note = parse_note(commit, ref, local_notes_dir)
         if not note:
             continue
         files = note.get("f", {})
@@ -370,7 +387,7 @@ def accumulate(days: Optional[int], ref: str, tool: Optional[str], model: Option
 
 
 def survival_command(args) -> int:
-    agg = accumulate(args.days, args.ref, args.tool, args.model)
+    agg = accumulate(args.days, args.ref, args.tool, args.model, getattr(args, "local_notes_dir", None))
     total_gen = sum(v.generated for v in agg.values())
     total_surv = sum(v.survived for v in agg.values())
     rate = (100.0 * total_surv / total_gen) if total_gen else 0.0
@@ -404,7 +421,7 @@ def survival_command(args) -> int:
 
 
 def models_command(args) -> int:
-    agg = accumulate(None, args.ref, None, None)
+    agg = accumulate(None, args.ref, None, None, getattr(args, "local_notes_dir", None))
     if args.json:
         payload = {
             k: {
@@ -432,6 +449,7 @@ def models_command(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="SourceTrace attribution history CLI")
     parser.add_argument("--ref", default="srctrace/attribution", help="Git notes ref")
+    parser.add_argument("--local-notes-dir", help="Directory of local note files (one file per full commit hash)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_hist = sub.add_parser("history", help="Show history for a file")
