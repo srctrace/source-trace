@@ -38,3 +38,23 @@ Each commit note stores JSON like:
 ```
 
 See `attribution-spec/` for full details.
+
+## Local notes cache
+
+The SourceTrace VS Code extension stores notes in its `globalStorage`
+directory as plain files (one per commit hash) rather than in
+`refs/notes/srctrace/attribution`. Both tools support reading from this
+cache via `--local-notes-dir`:
+
+```bash
+python3 srctrace-blame/srctrace_blame.py --local-notes-dir /path/to/cache file.py
+python3 srctrace-history/srctrace_history.py --local-notes-dir /path/to/cache history file.py
+```
+
+The cache path on macOS is typically:
+
+```text
+~/Library/Application Support/Code/User/globalStorage/srctrace.source-trace/git-notes/<repo-hash>/
+```
+
+The tool checks the local cache first and falls back to git notes automatically.
