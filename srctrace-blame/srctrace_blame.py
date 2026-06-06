@@ -223,6 +223,27 @@ def format_date_from_unix(ts: int) -> str:
         return "1970-01-01"
 
 
+def _vscode_note_dirs() -> List[str]:
+    home = os.path.expanduser("~")
+    if sys.platform == "darwin":
+        base = os.path.join(home, "Library", "Application Support")
+        apps = ["Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf"]
+    elif sys.platform == "win32":
+        base = os.environ.get("APPDATA", os.path.join(home, "AppData", "Roaming"))
+        apps = ["Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf"]
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME", os.path.join(home, ".config"))
+        apps = ["Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf"]
+
+    dirs = []
+    for app in apps:
+        candidate = os.path.join(base, app, "User", "globalStorage",
+                                 "srctrace.source-trace", "git-notes")
+        if os.path.isdir(candidate):
+            dirs.append(candidate)
+    return dirs
+
+
 def _read_local_note(local_notes_dir: str, short_commit: str) -> Optional[str]:
     try:
         for name in os.listdir(local_notes_dir):
@@ -232,6 +253,21 @@ def _read_local_note(local_notes_dir: str, short_commit: str) -> Optional[str]:
                     return fh.read().strip() or None
     except OSError:
         pass
+    return None
+
+
+def _find_note_in_vscode(short_commit: str) -> Optional[str]:
+    for notes_root in _vscode_note_dirs():
+        try:
+            for repo_hash in os.listdir(notes_root):
+                repo_dir = os.path.join(notes_root, repo_hash)
+                if not os.path.isdir(repo_dir):
+                    continue
+                result = _read_local_note(repo_dir, short_commit)
+                if result is not None:
+                    return result
+        except OSError:
+            continue
     return None
 
 
@@ -256,10 +292,13 @@ def main() -> int:
         for line in blame:
             commit = line["commit"]
             if commit not in note_cache:
-                note_text = _read_local_note(args.local_notes_dir, commit) if args.local_notes_dir else None
+                ok, note_out = git_ok(["notes", f"--ref={args.ref}", "show", commit], cwd=repo_root)
+                note_text: Optional[str] = note_out if ok else None
                 if note_text is None:
-                    ok, note_out = git_ok(["notes", f"--ref={args.ref}", "show", commit], cwd=repo_root)
-                    note_text = note_out if ok else None
+                    if args.local_notes_dir:
+                        note_text = _read_local_note(args.local_notes_dir, commit)
+                    else:
+                        note_text = _find_note_in_vscode(commit)
                 note_cache[commit] = parse_note_for_file(note_text, rel_file) if note_text else None
 
             segments = note_cache[commit]

@@ -55,6 +55,26 @@ def list_note_commits(ref: str) -> List[str]:
     return commits
 
 
+def _vscode_note_dirs() -> List[str]:
+    home = os.path.expanduser("~")
+    if sys.platform == "darwin":
+        base = os.path.join(home, "Library", "Application Support")
+        apps = ["Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf"]
+    elif sys.platform == "win32":
+        base = os.environ.get("APPDATA", os.path.join(home, "AppData", "Roaming"))
+        apps = ["Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf"]
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME", os.path.join(home, ".config"))
+        apps = ["Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf"]
+    dirs = []
+    for app in apps:
+        candidate = os.path.join(base, app, "User", "globalStorage",
+                                 "srctrace.source-trace", "git-notes")
+        if os.path.isdir(candidate):
+            dirs.append(candidate)
+    return dirs
+
+
 def _read_local_note(local_notes_dir: str, short_commit: str) -> Optional[str]:
     try:
         for name in os.listdir(local_notes_dir):
@@ -67,14 +87,29 @@ def _read_local_note(local_notes_dir: str, short_commit: str) -> Optional[str]:
     return None
 
 
+def _find_note_in_vscode(short_commit: str) -> Optional[str]:
+    for notes_root in _vscode_note_dirs():
+        try:
+            for repo_hash in os.listdir(notes_root):
+                repo_dir = os.path.join(notes_root, repo_hash)
+                if not os.path.isdir(repo_dir):
+                    continue
+                result = _read_local_note(repo_dir, short_commit)
+                if result is not None:
+                    return result
+        except OSError:
+            continue
+    return None
+
+
 def parse_note(commit: str, ref: str, local_notes_dir: Optional[str] = None) -> Optional[dict]:
-    if local_notes_dir:
-        text = _read_local_note(local_notes_dir, commit[:8])
-    else:
-        text = None
-    if text is None:
-        ok, text = git_ok(["notes", f"--ref={ref}", "show", commit])
-        if not ok:
+    ok, text = git_ok(["notes", f"--ref={ref}", "show", commit])
+    if not ok:
+        if local_notes_dir:
+            text = _read_local_note(local_notes_dir, commit[:8])
+        else:
+            text = _find_note_in_vscode(commit[:8])
+        if not text:
             return None
     try:
         payload = json.loads(text)
