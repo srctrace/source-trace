@@ -249,7 +249,7 @@ def main() -> int:
         check_not_binary(args.file)
         repo_root = find_repo_root(args.file)
         rel_file = to_rel_repo_path(args.file, repo_root)
-        blame = parse_blame_porcelain(args.file, repo_root)
+        blame = parse_blame_porcelain(rel_file, repo_root)
 
         note_cache: Dict[str, Optional[List[dict]]] = {}
         rows = []
